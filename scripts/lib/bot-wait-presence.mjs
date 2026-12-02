@@ -1,5 +1,5 @@
 import { fetchReviewHistory } from './pr-review-history.mjs';
-import { spawnSync } from 'node:child_process';
+import { readReviewActivity } from './pr-review-activity.mjs';
 import {
   allKnownBotLogins,
   formatRequiredKeys,
@@ -10,31 +10,7 @@ import {
   resolveRequiredKeys,
 } from './bot-wait-config.mjs';
 
-export const COMMENTS_QUERY =
-  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){createdAt headRefOid reactions(content:THUMBS_UP,last:100){nodes{user{login}content createdAt}} comments(last:100){nodes{author{login}createdAt body reactions(content:THUMBS_UP,last:100){nodes{user{login}content createdAt}}}}reviews(last:30){nodes{author{login}submittedAt body}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}createdAt body}}}}}}}';
 
-function ghGraphql(owner, name, prNumber) {
-  const r = spawnSync(
-    'gh',
-    [
-      'api',
-      'graphql',
-      '-f',
-      `query=${COMMENTS_QUERY}`,
-      '-F',
-      `owner=${owner}`,
-      '-F',
-      `name=${name}`,
-      '-F',
-      `num=${prNumber}`,
-    ],
-    { encoding: 'utf8' },
-  );
-  if (r.status !== 0) {
-    throw new Error((r.stderr || r.stdout || 'gh api graphql failed').trim());
-  }
-  return JSON.parse(r.stdout || '{}');
-}
 
 export function reviewActivityEvents(prPayload) {
   const events = [];
@@ -83,9 +59,7 @@ export function checkRequiredBotsOnPr(owner, name, prNumber, { requiredKeys, anc
   const keys = requiredKeys || resolveRequiredKeys();
   if (!keys.length) return { requiredKeys: [], anchor: anchorIso || null, missing: [], botsSeen: [], ok: true, detail: 'Reviewers are advisory' };
   const knownBots = allKnownBotLogins(keys);
-  const data = ghGraphql(owner, name, prNumber);
-  const pr = data?.data?.repository?.pullRequest;
-  if (!pr) throw new Error('GraphQL: pull request not found');
+  const pr = readReviewActivity(owner, name, prNumber);
   pr.reviews = { nodes: fetchReviewHistory(owner, name, prNumber) };
   const anchor = anchorIso || pr.createdAt;
   const events = collectBotEvents(pr, knownBots, anchor);

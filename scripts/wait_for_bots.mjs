@@ -11,7 +11,8 @@ import { requiredCiWaitResult, applyReviewerPolicy, reviewWaitIgnoredChecks } fr
  */
 import { startHeadWaitClock, elapsedHeadWait, setExplicitWaitClock } from './lib/bot-wait-clock.mjs';
 import { isBotNoise } from './lib/bot-noise.mjs';
-import { COMMENTS_QUERY, reviewActivityEvents } from './lib/bot-wait-presence.mjs';
+import { readReviewActivity } from './lib/pr-review-activity.mjs';
+import { reviewActivityEvents } from './lib/bot-wait-presence.mjs';
 import { fetchReviewHistory } from './lib/pr-review-history.mjs';
 import { execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -157,14 +158,10 @@ function isKnownBotLogin(login, knownSet) {
 }
 
 function fetchBotActivity(owner, name, prNumber) {
-  const r = gh(
-    ['api', 'graphql', '-f', `query=${COMMENTS_QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `num=${prNumber}`],
-    { json: true },
-  );
-  if (!r.ok) return { error: r.error, events: [] };
+  let pr;
+  try { pr = readReviewActivity(owner, name, prNumber); }
+  catch (error) { return { error: error.message, events: [] }; }
 
-  const pr = r.data?.data?.repository?.pullRequest;
-  if (!pr) return { error: 'GraphQL: pull request not found', events: [] };
 
   try { pr.reviews = { nodes: fetchReviewHistory(owner, name, prNumber) }; }
   catch (error) { return { error: error.message, events: [] }; }
