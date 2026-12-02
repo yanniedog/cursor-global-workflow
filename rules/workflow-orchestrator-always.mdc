@@ -22,7 +22,7 @@ Chief dedupes locks and assigns **one pr-fix/babysit worker per open PR**. **Man
 
 When a `Task` subagent returns after **implementation**, **docs**, **PR babysit**, or **orchestrator** cycle:
 
-1. Spawn or resume **chief** (not orchestrator directly) unless chief is in flight or waived.
+1. The parent agent spawns or resumes **chief** unless chief is in flight or waived. An orchestrator subagent returns its completion summary to chief so chief can release locks, as described in `skills/workflow-orchestrator/SKILL.md`.
 2. Chief re-scans, updates locks, spawns pr-fix per open PR, and delegates orchestrator for queue/split/routing per the chief skill.
 3. When executing orchestrator yourself this turn (chief delegation or user invoke), follow `.cursor/skills/workflow-orchestrator/SKILL.md`.
 
