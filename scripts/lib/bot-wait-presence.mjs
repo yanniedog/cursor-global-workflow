@@ -10,8 +10,8 @@ import {
   resolveRequiredKeys,
 } from './bot-wait-config.mjs';
 
-const COMMENTS_QUERY =
-  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){createdAt headRefOid comments(last:100){nodes{author{login}createdAt body}}reviews(last:30){nodes{author{login}submittedAt body}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}createdAt body}}}}}}}';
+export const COMMENTS_QUERY =
+  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){createdAt headRefOid reactions(content:THUMBS_UP,last:100){nodes{user{login}content createdAt}} comments(last:100){nodes{author{login}createdAt body reactions(content:THUMBS_UP,last:100){nodes{user{login}content createdAt}}}}reviews(last:30){nodes{author{login}submittedAt body}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}createdAt body}}}}}}}';
 
 function ghGraphql(owner, name, prNumber) {
   const r = spawnSync(
@@ -36,8 +36,7 @@ function ghGraphql(owner, name, prNumber) {
   return JSON.parse(r.stdout || '{}');
 }
 
-export function collectBotEvents(prPayload, knownBots, anchorIso) {
-  const anchorMs = new Date(anchorIso).getTime();
+export function reviewActivityEvents(prPayload) {
   const events = [];
   const pushEvent = (login, at, body) => {
     if (!login || !at) return;
@@ -50,8 +49,17 @@ export function collectBotEvents(prPayload, knownBots, anchorIso) {
     }
     events.push({ login, at, body: body || '' });
   };
+  const addReactions = (reactions) => {
+    for (const reaction of reactions?.nodes || []) {
+      if (reaction.content === 'THUMBS_UP') {
+        pushEvent(reaction.user?.login, reaction.createdAt, 'Thumbs-up reaction');
+      }
+    }
+  };
+  addReactions(prPayload.reactions);
   for (const c of prPayload.comments?.nodes || []) {
     pushEvent(c.author?.login, c.createdAt, c.body);
+    addReactions(c.reactions);
   }
   for (const rev of prPayload.reviews?.nodes || []) {
     pushEvent(rev.author?.login, rev.submittedAt, rev.body);
@@ -61,7 +69,12 @@ export function collectBotEvents(prPayload, knownBots, anchorIso) {
       pushEvent(c.author?.login, c.createdAt, c.body);
     }
   }
-  return events.filter(
+  return events;
+}
+
+export function collectBotEvents(prPayload, knownBots, anchorIso) {
+  const anchorMs = new Date(anchorIso).getTime();
+  return reviewActivityEvents(prPayload).filter(
     (e) => knownBots.has(e.login.toLowerCase()) && new Date(e.at).getTime() >= anchorMs,
   );
 }

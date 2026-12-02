@@ -11,6 +11,7 @@ import { requiredCiWaitResult, applyReviewerPolicy, reviewWaitIgnoredChecks } fr
  */
 import { startHeadWaitClock, elapsedHeadWait, setExplicitWaitClock } from './lib/bot-wait-clock.mjs';
 import { isBotNoise } from './lib/bot-noise.mjs';
+import { COMMENTS_QUERY, reviewActivityEvents } from './lib/bot-wait-presence.mjs';
 import { fetchReviewHistory } from './lib/pr-review-history.mjs';
 import { execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,8 +20,6 @@ import { setTimeout as sleepMs } from 'node:timers/promises';
 import {
   allKnownBotLogins,
   formatRequiredKeys,
-  isGeminiCodeReviewBody,
-  isQwenCodeReviewBody,
   blockingMissingRequiredKeys,
   eventSatisfiesRequiredKey,
   isReviewerNonsenseFailure,
@@ -33,9 +32,6 @@ const POLL_INTERVAL_SEC = Number(process.env.BOT_WAIT_POLL_SEC || 45);
 const QUIET_WINDOW_SEC = Number(process.env.BOT_WAIT_QUIET_SEC || 90);
 const MIN_WAIT_SEC = Number(process.env.BOT_WAIT_MIN_SEC || 60);
 const MAX_WAIT_MIN = Number(process.env.BOT_WAIT_MAX_MIN || 28);
-
-const COMMENTS_QUERY =
-  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){comments(last:100){nodes{author{login}createdAt body}}reviews(last:30){nodes{author{login}submittedAt body}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}createdAt body}}}}}}}';
 
 function sh(cmd) {
   try {
@@ -172,29 +168,7 @@ function fetchBotActivity(owner, name, prNumber) {
 
   try { pr.reviews = { nodes: fetchReviewHistory(owner, name, prNumber) }; }
   catch (error) { return { error: error.message, events: [] }; }
-  const events = [];
-  const pushEvent = (login, at, body) => {
-    if (!login || !at) return;
-    if (
-      login.toLowerCase() === 'github-actions[bot]' &&
-      !isQwenCodeReviewBody(body) &&
-      !isGeminiCodeReviewBody(body)
-    ) {
-      return;
-    }
-    events.push({ login, at, body: body || '' });
-  };
-  for (const c of pr.comments?.nodes || []) {
-    pushEvent(c.author?.login, c.createdAt, c.body);
-  }
-  for (const rev of pr.reviews?.nodes || []) {
-    pushEvent(rev.author?.login, rev.submittedAt, rev.body);
-  }
-  for (const t of pr.reviewThreads?.nodes || []) {
-    for (const c of t.comments?.nodes || []) {
-      pushEvent(c.author?.login, c.createdAt, c.body);
-    }
-  }
+  const events = reviewActivityEvents(pr);
   events.sort((a, b) => new Date(a.at) - new Date(b.at));
   return { events };
 }
