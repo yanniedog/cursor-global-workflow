@@ -12,6 +12,7 @@ import {
   parseRequiredKeys,
   resolveRequiredKeys,
 } from './lib/bot-wait-config.mjs';
+import { collectBotEvents } from './lib/bot-wait-presence.mjs';
 import { isBotNoise } from './lib/bot-noise.mjs';
 import { BOT_GATE_CHECK_NAMES } from './lib/pr-gates-lib.mjs';
 import {
@@ -21,6 +22,22 @@ import {
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const read = (path) => readFileSync(join(root, path), 'utf8');
+
+const anchor = '2026-01-01T12:00:00Z';
+const bot = 'chatgpt-codex-connector[bot]';
+const reaction = { user: { login: bot }, content: 'THUMBS_UP', createdAt: anchor };
+const reactions = { nodes: [
+  reaction,
+  { ...reaction, content: 'EYES' },
+  { ...reaction, createdAt: '2025-12-31T23:00:00Z' },
+  { ...reaction, user: { login: 'maintainer' } },
+  { ...reaction, user: { login: 'github-actions[bot]' } },
+] };
+for (const payload of [{ reactions }, { comments: { nodes: [{ reactions }] } }]) {
+  const events = collectBotEvents(payload, new Set([bot, 'github-actions[bot]']), anchor);
+  assert.equal(events.length, 1);
+  assert.deepEqual(missingRequiredKeysFromEvents(['codex', 'qwen'], events), ['qwen']);
+}
 
 assert.deepEqual(DEFAULT_REQUIRED_KEYS, []);
 assert.deepEqual(
