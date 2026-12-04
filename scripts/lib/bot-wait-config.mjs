@@ -16,8 +16,9 @@ export const BOT_ALIASES = {
   ],
   codex: ['chatgpt-codex-connector', 'chatgpt-codex-connector[bot]'],
   sourcery: ['sourcery-ai', 'sourcery-ai[bot]'],
+  copilot: ['copilot-pull-request-reviewer', 'copilot-pull-request-reviewer[bot]'],
   qwen: ['github-actions[bot]'],
-  cursor: ['github-actions[bot]'],
+  cursor: ['cursor', 'cursor[bot]'],
 };
 
 // Review vendors are advisory. Merge liveness must not depend on a local
@@ -54,6 +55,18 @@ export function isCursorAutoReviewBody(bodyRaw) {
   return isQwenCodeReviewBody(bodyRaw);
 }
 
+const CURSOR_DISPOSITION_RE = /^(?:implemented|deferred|declined|won't fix|wontfix)\b/i;
+
+/**
+ * A Cursor review is a Bugbot or Cursor code-review post. Closeout replies
+ * from cursor[bot] ("implemented" / "declined") are not that review.
+ */
+export function isCursorReviewBody(bodyRaw) {
+  const body = String(bodyRaw || '').trim();
+  if (!body || CURSOR_DISPOSITION_RE.test(body)) return false;
+  return true;
+}
+
 /**
  * Body-aware match so github-actions[bot] Qwen vs Gemini reviews do not
  * satisfy each other's required keys.
@@ -75,7 +88,7 @@ export function eventSatisfiesRequiredKey(login, body, key, opts = {}) {
   const k = String(key || '').toLowerCase();
   if (!lower) return false;
   if (isTrivialBotMessage(body) || isReviewerNonsenseFailure(body)) return false;
-  if (k === 'qwen' || k === 'cursor') {
+  if (k === 'qwen') {
     const markerMatches =
       lower === 'github-actions[bot]' &&
       isQwenCodeReviewBody(body) &&
@@ -87,6 +100,7 @@ export function eventSatisfiesRequiredKey(login, body, key, opts = {}) {
     const expected = String(opts.expectedHeadSha).toLowerCase();
     return Boolean(reviewed && (reviewed === expected || expected.startsWith(reviewed)));
   }
+  if (k === 'cursor') return loginMatchesRequiredKey(login, 'cursor') && isCursorReviewBody(body);
   if (k === 'gemini') {
     if (lower === 'github-actions[bot]') {
       return isGeminiCodeReviewBody(body) && !/^\s*ERROR:/i.test(String(body || ''));
@@ -126,8 +140,11 @@ function eventsForRequiredKey(key, events) {
   return (events || []).filter((event) => {
     const login = String(event?.login || '');
     const body = event?.body || '';
-    if (normalized === 'qwen' || normalized === 'cursor') {
+    if (normalized === 'qwen') {
       return login.toLowerCase() === 'github-actions[bot]' && isQwenCodeReviewBody(body);
+    }
+    if (normalized === 'cursor') {
+      return loginMatchesRequiredKey(login, 'cursor') && isCursorReviewBody(body);
     }
     if (normalized === 'gemini') {
       if (login.toLowerCase() === 'github-actions[bot]') return isGeminiCodeReviewBody(body);
@@ -137,8 +154,8 @@ function eventsForRequiredKey(key, events) {
   });
 }
 
-/** Qwen and the legacy cursor-auto-review key are the same optional reviewer. */
-const NEVER_REQUIRED_KEYS = new Set(['qwen', 'cursor', 'github-actions[bot]']);
+/** Qwen stays optional. Cursor uses the same block-when-absent rule as Codex and Sourcery. */
+const NEVER_REQUIRED_KEYS = new Set(['qwen', 'github-actions[bot]']);
 
 export function omitNeverRequiredKeys(keys) {
   return (keys || []).filter((key) => !NEVER_REQUIRED_KEYS.has(String(key || '').toLowerCase()));
@@ -146,9 +163,11 @@ export function omitNeverRequiredKeys(keys) {
 
 /**
  * Gemini absence, quota, and other non-substantive failures never block.
- * Qwen, including a missing review, never blocks. Codex and Sourcery still
- * block when they have not posted. The same nonsense failure from those
- * reviewers does not block. Substantive Gemini threads stay on the feedback gate.
+ * Qwen, including a missing review, never blocks. Codex, Sourcery, Copilot,
+ * and Cursor still block when they have not posted a review. A quota-only or
+ * nonsense-only post from those reviewers does not block. Closeout replies
+ * from cursor[bot] do not count as the Cursor review. Substantive Gemini
+ * threads stay on the feedback gate.
  */
 export function blockingMissingRequiredKeys(missing, events) {
   return (missing || []).filter((key) => {
