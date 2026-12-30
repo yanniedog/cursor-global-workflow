@@ -63,7 +63,7 @@ const CURSOR_DISPOSITION_RE = /^(?:implemented|deferred|declined|won't fix|wontf
  */
 export function isCursorReviewBody(bodyRaw) {
   const body = String(bodyRaw || '').trim();
-  if (!body || CURSOR_DISPOSITION_RE.test(body)) return false;
+  if (!body || body === 'Thumbs-up reaction' || CURSOR_DISPOSITION_RE.test(body)) return false;
   return true;
 }
 

@@ -51,6 +51,7 @@ foreach ($r in $results) {
             '.cursor/workflow-bootstrapped',
             '.cursor/PR_REVIEW_PROMPT.md',
             '.cursor/cli.json',
+            '.cursor/config/bugbot.yaml',
             '.github/workflows/cursor-auto-pr-review.yml',
             '.github/workflows/gemini-review.yml',
             'scripts/qwen-pr-review.mjs'
