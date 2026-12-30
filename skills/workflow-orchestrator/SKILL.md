@@ -59,8 +59,8 @@ Each PR gets the **full** ship bar (steps 1?9 in `WORKFLOW.md`).
 **Merge gate (step 7 ? FORBIDDEN to skip):**
 
 - All bot **implement** commits are on the PR branch **before** merge (rebase/push if bots posted after last push).
-- GitHub required checks **`bot-presence-gate`** and **`pr-bot-feedback-check`** are green (when branch protection is enabled).
-- `npm run wait-for-bots -- --pr <n>` exit **0** — **codex** and **sourcery** must each post or add a thumbs-up reaction to the PR or an issue comment since the anchor when that repository requires them, then quiet window. A missing Qwen review exits 0. Gemini quota, 503, empty, or other non-substantive Gemini failure does not block. Exit **1** = missing required bots at cap — **do not merge**.
+- GitHub required product checks and **`bot-feedback-gate`** are green. Reviewer presence is advisory by default; **`bot-presence-gate`** is manual compatibility only and is not a default required check.
+- `npm run wait-for-bots -- --pr <n>` exit **0**. Only reviewer keys explicitly opted into by the repository owner via `BOT_WAIT_REQUIRED` require activity since the anchor and the applicable quiet window. With advisory/off policy, absence of a vendor does not block or require tagging. Missing explicitly required reviewer activity at the deadline exits **1** and blocks merge.
 - `npm run pr:bot-feedback-check -- --pr <n>` exit **0** ? includes required-bot presence and thread closure.
 - **Never** `npm run pr:merge` / `gh pr merge --auto --squash` on "CI green" alone or before both GitHub checks and local gates pass.
 - **Never** close a PR without merge unless the user waives in writing; auditor fails on closed-unmerged PRs with open bot threads.
@@ -71,11 +71,11 @@ Each PR gets the **full** ship bar (steps 1?9 in `WORKFLOW.md`).
 2. Commit + push on topic branch only
 3. `gh pr create --base main`
 4. CI green
-5. `npm run wait-for-bots` until exit **0** — **codex** and **sourcery** must each post or add a thumbs-up reaction to the PR or an issue comment since the anchor when that repository requires them, then quiet window (after new PR; `--bot-tag` after @mentioning those bots). A missing Qwen review exits 0. Gemini quota, 503, empty, or other non-substantive Gemini failure does not block. Exit **1** = missing required bots at cap — **do not merge**.
+5. `npm run wait-for-bots` until exit **0** under the exact repository owner policy: reviewer activity and any applicable quiet window are required only for explicitly opted-in reviewer keys. Do not tag or wait for absent advisory vendors. Exit **1** means a required gate is blocked; do not merge.
 5b. `## Feedback plan` then one push then in-thread replies
 6. Thread closure ? every **substantive** inline thread (bot or human) gets in-thread implement/defer/decline; resolve GitHub threads before merge. **Substantive** = file-level inline comment, P1/P2 bot finding, CI failure tied to the PR, or any thread proposing a code/doc change (exclude pure summary-only bot posts).
 7. `npm run pr:bot-feedback-check -- --pr <n>` ? exit non-zero blocks merge
-8. `npm run pr:merge -- --pr <n>` (`gh pr merge --auto --squash --delete-branch`) ? **FORBIDDEN** until GitHub checks **`bot-presence-gate`** + **`pr-bot-feedback-check`** are green, `npm run wait-for-bots -- --pr <n>` exit **0**, `npm run pr:bot-feedback-check -- --pr <n>` exit **0**, and substantive inline threads are closed. Never merge on "CI green" alone.
+8. `npm run pr:merge -- --pr <n>` (`gh pr merge --auto --squash --delete-branch`) ? **FORBIDDEN** until GitHub required product checks and **`bot-feedback-gate`** are green, `npm run wait-for-bots -- --pr <n>` exit **0** under the explicit repository policy, `npm run pr:bot-feedback-check -- --pr <n>` exit **0**, and substantive inline threads are closed. Never merge on "CI green" alone.
 7b. Post-merge close-loop:
 
 ```sh
