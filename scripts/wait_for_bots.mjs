@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { writeJsonAtomically } from './lib/bot-wait-state.mjs';
+import { writeJsonAtomically, readJsonState } from './lib/bot-wait-state.mjs';
 import { fetchRequiredCi } from './lib/pr-gates-lib.mjs';
 import { requiredCiWaitResult, applyReviewerPolicy, reviewWaitIgnoredChecks } from './lib/bot-wait-ci.mjs';
 /**
@@ -11,6 +11,8 @@ import { requiredCiWaitResult, applyReviewerPolicy, reviewWaitIgnoredChecks } fr
  */
 import { startHeadWaitClock, elapsedHeadWait, setExplicitWaitClock } from './lib/bot-wait-clock.mjs';
 import { isBotNoise } from './lib/bot-noise.mjs';
+import { readReviewActivity } from './lib/pr-review-activity.mjs';
+import { reviewActivityEvents } from './lib/bot-wait-presence.mjs';
 import { fetchReviewHistory } from './lib/pr-review-history.mjs';
 import { execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,8 +21,9 @@ import { setTimeout as sleepMs } from 'node:timers/promises';
 import {
   allKnownBotLogins,
   formatRequiredKeys,
-  isGeminiCodeReviewBody,
-  isQwenCodeReviewBody,
+  blockingMissingRequiredKeys,
+  eventSatisfiesRequiredKey,
+  isReviewerNonsenseFailure,
   missingRequiredKeysFromEvents,
   parseRequiredKeys,
   resolveRequiredKeys,
@@ -30,9 +33,6 @@ const POLL_INTERVAL_SEC = Number(process.env.BOT_WAIT_POLL_SEC || 45);
 const QUIET_WINDOW_SEC = Number(process.env.BOT_WAIT_QUIET_SEC || 90);
 const MIN_WAIT_SEC = Number(process.env.BOT_WAIT_MIN_SEC || 60);
 const MAX_WAIT_MIN = Number(process.env.BOT_WAIT_MAX_MIN || 28);
-
-const COMMENTS_QUERY =
-  'query($owner:String!,$name:String!,$num:Int!){repository(owner:$owner,name:$name){pullRequest(number:$num){comments(last:100){nodes{author{login}createdAt body}}reviews(last:30){nodes{author{login}submittedAt body}}reviewThreads(last:100){nodes{comments(last:10){nodes{author{login}createdAt body}}}}}}}';
 
 function sh(cmd) {
   try {
@@ -118,7 +118,7 @@ function readState(prNumber) {
   const p = statePath(prNumber);
   if (!fs.existsSync(p)) return null;
   try {
-    return JSON.parse(fs.readFileSync(p, 'utf8'));
+    return readJsonState(p);
   } catch {
     return null;
   }
@@ -158,40 +158,14 @@ function isKnownBotLogin(login, knownSet) {
 }
 
 function fetchBotActivity(owner, name, prNumber) {
-  const r = gh(
-    ['api', 'graphql', '-f', `query=${COMMENTS_QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `num=${prNumber}`],
-    { json: true },
-  );
-  if (!r.ok) return { error: r.error, events: [] };
+  let pr;
+  try { pr = readReviewActivity(owner, name, prNumber); }
+  catch (error) { return { error: error.message, events: [] }; }
 
-  const pr = r.data?.data?.repository?.pullRequest;
-  if (!pr) return { error: 'GraphQL: pull request not found', events: [] };
 
   try { pr.reviews = { nodes: fetchReviewHistory(owner, name, prNumber) }; }
   catch (error) { return { error: error.message, events: [] }; }
-  const events = [];
-  const pushEvent = (login, at, body) => {
-    if (!login || !at) return;
-    if (
-      login.toLowerCase() === 'github-actions[bot]' &&
-      !isQwenCodeReviewBody(body) &&
-      !isGeminiCodeReviewBody(body)
-    ) {
-      return;
-    }
-    events.push({ login, at, body: body || '' });
-  };
-  for (const c of pr.comments?.nodes || []) {
-    pushEvent(c.author?.login, c.createdAt, c.body);
-  }
-  for (const rev of pr.reviews?.nodes || []) {
-    pushEvent(rev.author?.login, rev.submittedAt, rev.body);
-  }
-  for (const t of pr.reviewThreads?.nodes || []) {
-    for (const c of t.comments?.nodes || []) {
-      pushEvent(c.author?.login, c.createdAt, c.body);
-    }
-  }
+  const events = reviewActivityEvents(pr);
   events.sort((a, b) => new Date(a.at) - new Date(b.at));
   return { events };
 }
@@ -264,23 +238,28 @@ function evaluate({ prNumber, anchorIso, expectedHeadSha, state, repo: repoIn, r
   if (activity.error) return { status: 'error', message: activity.error };
 
   const anchorMs = anchor.getTime();
-  const botEventsSinceAnchor = activity.events.filter(e => !isBotNoise(e.body)).filter(
+  const knownEvents = activity.events.filter(
     (e) => isKnownBotLogin(e.login, knownBots) && new Date(e.at).getTime() >= anchorMs,
   );
+  const botEventsSinceAnchor = knownEvents.filter(
+    (e) => !isBotNoise(e.body) && !isReviewerNonsenseFailure(e.body),
+  );
   const seenLogins = [...new Set(botEventsSinceAnchor.map((e) => e.login))];
-  const missing = missingRequiredKeysFromEvents(requiredKeys, botEventsSinceAnchor, {
+  const unsatisfied = missingRequiredKeysFromEvents(requiredKeys, knownEvents, {
     expectedHeadSha,
   });
-  const allRequiredPosted =
-    requiredKeys.length > 0 && botEventsSinceAnchor.length > 0 && missing.length === 0;
+  const missing = blockingMissingRequiredKeys(unsatisfied, knownEvents, {
+    expectedHeadSha,
+  });
+  const allRequiredPosted = missing.length === 0;
   const lastBotAt =
     botEventsSinceAnchor.length > 0
       ? new Date(botEventsSinceAnchor[botEventsSinceAnchor.length - 1].at)
       : null;
   const quiet =
     allRequiredPosted &&
-    lastBotAt !== null &&
-    Date.now() - lastBotAt.getTime() >= QUIET_WINDOW_SEC * 1000;
+    (lastBotAt === null ||
+      Date.now() - lastBotAt.getTime() >= QUIET_WINDOW_SEC * 1000);
 
 
   const checksReady = !checks.pending;
@@ -299,9 +278,16 @@ function evaluate({ prNumber, anchorIso, expectedHeadSha, state, repo: repoIn, r
   }
 
   if (checksReady && minElapsed && allRequiredPosted && quiet) {
+    const posted = requiredKeys.filter(
+      (key) => knownEvents.some((event) => eventSatisfiesRequiredKey(event.login, event.body, key, { expectedHeadSha })),
+    );
+    const excused = requiredKeys.filter((key) => !posted.includes(key));
+    const message = excused.length
+      ? `Bot wait satisfied (${QUIET_WINDOW_SEC}s quiet). Posted: ${posted.join(', ') || 'none'}. Non-blocking or excused: ${excused.join(', ')}.`
+      : `Bot wait satisfied (required bots posted since anchor; ${QUIET_WINDOW_SEC}s quiet). Clear to sweep threads.`;
     return {
       status: 'ready',
-      message: `Bot wait satisfied (required bots posted since anchor; ${QUIET_WINDOW_SEC}s quiet). Clear to sweep threads.`,
+      message,
       lastBotAt: lastBotAt?.toISOString() || null,
       botsSeen: seenLogins,
       missing: [],
@@ -431,7 +417,7 @@ async function main() {
 
   if (args.botTag) {
     const anchorIso = new Date().toISOString();
-    state = { anchor: anchorIso, readyAt: null, requiredKeys, headSha, waitStartedAt: state.waitStartedAt };
+    Object.assign(state, { anchor: anchorIso, readyAt: null, requiredKeys, headSha, waitStartedAt: state.waitStartedAt });
     persistWaitState();
     console.log(`>>> BOT WAIT: anchor reset (bot-tag) at ${anchorIso} for PR #${prNumber}`);
     console.log(`>>> Required: ${formatRequiredKeys(requiredKeys)}`);
@@ -471,6 +457,10 @@ async function main() {
   const finish = (result) => {
     const st = readState(prNumber) || state;
     if (result.status === 'ready') {
+      if (st.headSha && st.headSha !== headSha) {
+        console.log(`>>> BOT WAIT: evaluated ${headSha} but saved state is ${st.headSha}; not recording ready.`);
+        process.exit(2);
+      }
       console.log(`>>> ${result.message}`);
       if (result.botsSeen?.length) console.log(`>>> Bots seen since anchor: ${result.botsSeen.join(', ')}`);
       st.readyAt = new Date().toISOString();
