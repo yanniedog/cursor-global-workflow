@@ -56,15 +56,39 @@ export function isCursorAutoReviewBody(bodyRaw) {
 }
 
 const CURSOR_DISPOSITION_RE = /^(?:implemented|deferred|declined|won't fix|wontfix)\b/i;
+const CURSOR_ALIAS_KEYS = new Set(['cursor', 'cursor[bot]']);
+const COMMIT_OID_RE = /^[0-9a-f]{40}$/;
+const REVIEW_STATES = new Set(['COMMENTED', 'APPROVED', 'CHANGES_REQUESTED']);
 
-/**
- * A Cursor review is a Bugbot or Cursor code-review post. Closeout replies
- * from cursor[bot] ("implemented" / "declined") are not that review.
- */
-export function isCursorReviewBody(bodyRaw) {
+export function isCursorRequiredKey(key) {
+  return CURSOR_ALIAS_KEYS.has(String(key || '').toLowerCase());
+}
+
+/** Only native Bugbot review envelopes count, never author identity or prose alone. */
+export function isCursorReviewBody(bodyRaw, event, expectedHeadSha) {
   const body = String(bodyRaw || '').trim();
-  if (!body || body === 'Thumbs-up reaction' || CURSOR_DISPOSITION_RE.test(body)) return false;
-  return true;
+  if (!body || CURSOR_DISPOSITION_RE.test(body) || event?.authorType !== 'Bot'
+      || !REVIEW_STATES.has(event.reviewState) || !COMMIT_OID_RE.test(expectedHeadSha || '')
+      || event.reviewCommit !== expectedHeadSha) return false;
+  if (event.kind === 'review') {
+    return /^<!-- BUGBOT_REVIEW -->\r?\n/.test(body);
+  }
+  if (event.kind === 'inline_comment') {
+    return event.rootComment === true && event.originalCommit === event.reviewCommit
+      && /^<!-- BUGBOT_BUG_ID: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} -->$/m.test(body);
+  }
+  return false;
+}
+
+function isCursorSuccessfulCheck(event, expectedHeadSha) {
+  const check = event?.check;
+  return event?.kind === 'check_run' && COMMIT_OID_RE.test(expectedHeadSha || '')
+    && check?.head_sha === expectedHeadSha && check?.name === 'Cursor Bugbot'
+    && check?.app?.id === 1210556 && check?.app?.slug === 'cursor'
+    && check?.status === 'completed' && check?.conclusion === 'success'
+    && check?.output?.title === 'Bugbot Review'
+    && typeof check?.completed_at === 'string' && event.at === check.completed_at
+    && Number.isFinite(Date.parse(event.at));
 }
 
 /**
@@ -87,6 +111,11 @@ export function eventSatisfiesRequiredKey(login, body, key, opts = {}) {
   const lower = String(login || '').toLowerCase();
   const k = String(key || '').toLowerCase();
   if (!lower) return false;
+  if (isCursorRequiredKey(k)) {
+    if (!loginMatchesRequiredKey(login, 'cursor')) return false;
+    if (isCursorSuccessfulCheck(opts.event, opts.expectedHeadSha)) return true;
+    return isCursorReviewBody(body, opts.event, opts.expectedHeadSha) && !isTrivialBotMessage(body) && !isReviewerNonsenseFailure(body);
+  }
   if (isTrivialBotMessage(body) || isReviewerNonsenseFailure(body)) return false;
   if (k === 'qwen') {
     const markerMatches =
@@ -100,7 +129,6 @@ export function eventSatisfiesRequiredKey(login, body, key, opts = {}) {
     const expected = String(opts.expectedHeadSha).toLowerCase();
     return Boolean(reviewed && (reviewed === expected || expected.startsWith(reviewed)));
   }
-  if (k === 'cursor') return loginMatchesRequiredKey(login, 'cursor') && isCursorReviewBody(body);
   if (k === 'gemini') {
     if (lower === 'github-actions[bot]') {
       return isGeminiCodeReviewBody(body) && !/^\s*ERROR:/i.test(String(body || ''));
@@ -112,7 +140,7 @@ export function eventSatisfiesRequiredKey(login, body, key, opts = {}) {
 
 export function missingRequiredKeysFromEvents(requiredKeys, events, opts = {}) {
   return (requiredKeys || []).filter(
-    (key) => !(events || []).some((e) => eventSatisfiesRequiredKey(e.login, e.body, key, opts)),
+    (key) => !(events || []).some((e) => eventSatisfiesRequiredKey(e.login, e.body, key, { ...opts, event: e })),
   );
 }
 
@@ -135,7 +163,7 @@ export function isReviewerNonsenseFailure(bodyRaw) {
   return isQuotaBotMessage(body) || REVIEWER_NONSENSE_PATTERNS.some((pattern) => pattern.test(body));
 }
 
-function eventsForRequiredKey(key, events) {
+function eventsForRequiredKey(key, events, opts = {}) {
   const normalized = String(key || '').toLowerCase();
   return (events || []).filter((event) => {
     const login = String(event?.login || '');
@@ -143,8 +171,8 @@ function eventsForRequiredKey(key, events) {
     if (normalized === 'qwen') {
       return login.toLowerCase() === 'github-actions[bot]' && isQwenCodeReviewBody(body);
     }
-    if (normalized === 'cursor') {
-      return loginMatchesRequiredKey(login, 'cursor') && isCursorReviewBody(body);
+    if (isCursorRequiredKey(normalized)) {
+      return loginMatchesRequiredKey(login, 'cursor') && isCursorReviewBody(body, event, opts.expectedHeadSha);
     }
     if (normalized === 'gemini') {
       if (login.toLowerCase() === 'github-actions[bot]') return isGeminiCodeReviewBody(body);
@@ -169,11 +197,13 @@ export function omitNeverRequiredKeys(keys) {
  * from cursor[bot] do not count as the Cursor review. Substantive Gemini
  * threads stay on the feedback gate.
  */
-export function blockingMissingRequiredKeys(missing, events) {
+export function blockingMissingRequiredKeys(missing, events, opts = {}) {
   return (missing || []).filter((key) => {
     const normalized = String(key || '').toLowerCase();
     if (isGeminiRequiredKey(normalized) || NEVER_REQUIRED_KEYS.has(normalized)) return false;
-    const related = eventsForRequiredKey(normalized, events)
+    // An explicitly required Cursor key cannot be excused by stale/non-review activity.
+    if (isCursorRequiredKey(normalized)) return true;
+    const related = eventsForRequiredKey(normalized, events, opts)
       .filter((event) => !isTrivialBotMessage(event.body));
     if (related.length === 0) return true;
     return !related.every((event) => isReviewerNonsenseFailure(event.body));
@@ -201,6 +231,7 @@ export function resolveRequiredKeys(argvKeys, envRaw) {
 
 export function loginsForKey(key) {
   const k = key.toLowerCase();
+  if (isCursorRequiredKey(k)) return BOT_ALIASES.cursor;
   if (BOT_ALIASES[k]) return BOT_ALIASES[k];
   if (k.includes('[') || k.includes('-')) return [key];
   return [key];
