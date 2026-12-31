@@ -226,6 +226,7 @@ export function bootstrapRepo(workspaceRoot, opts = {}) {
     'lib/bot-wait-config.mjs',
     'lib/bot-noise.mjs',
     'lib/pr-review-history.mjs',
+    'lib/pr-review-activity.mjs',
     'lib/bot-wait-presence.mjs',
     'lib/gh-pr-review-threads.mjs',
   ];
