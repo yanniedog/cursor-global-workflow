@@ -178,6 +178,7 @@ export function bootstrapRepo(workspaceRoot, opts = {}) {
     'pr-bot-feedback-check.yml',
   );
   const cursorCliConfigTemplate = join(templatesDir, '.cursor', 'cli.json');
+  const bugbotConfigTemplate = join(templatesDir, '.cursor', 'config', 'bugbot.yaml');
   const ruleDest = join(rulesDir, '00-use-global-workflow.mdc');
   const workflowDest = join(workspaceRoot, 'WORKFLOW.md');
   const feedbackWorkflowDest = join(
@@ -187,6 +188,7 @@ export function bootstrapRepo(workspaceRoot, opts = {}) {
     'pr-bot-feedback-check.yml',
   );
   const cursorCliConfigDest = join(cursorDir, 'cli.json');
+  const bugbotConfigDest = join(cursorDir, 'config', 'bugbot.yaml');
 
   if (dryRun) {
     result.bootstrapped = true;
@@ -217,12 +219,14 @@ export function bootstrapRepo(workspaceRoot, opts = {}) {
     result,
   );
   copyTemplateIfMissing(cursorCliConfigTemplate, cursorCliConfigDest, '.cursor/cli.json', result);
+  copyTemplateIfMissing(bugbotConfigTemplate, bugbotConfigDest, '.cursor/config/bugbot.yaml', result);
 
   const gateScripts = [
     'pr-bot-feedback-check.mjs',
     'lib/bot-wait-config.mjs',
     'lib/bot-noise.mjs',
     'lib/pr-review-history.mjs',
+    'lib/pr-review-activity.mjs',
     'lib/bot-wait-presence.mjs',
     'lib/gh-pr-review-threads.mjs',
   ];

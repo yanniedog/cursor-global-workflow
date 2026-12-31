@@ -1,0 +1,16 @@
+version: 1
+
+triggers:
+  drafts: false
+  frequency: oncePerPr
+
+review:
+  effort: low
+  incremental: false
+
+prSummary:
+  mode: disabled
+  riskScore: false
+
+autofix:
+  mode: disabled

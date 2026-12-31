@@ -11,7 +11,7 @@ const firstPage = `query($owner:String!, $name:String!, $num:Int!) {
   repository(owner:$owner, name:$name) { pullRequest(number:$num) {
     id createdAt headRefOid ${reactions()} ${comments()}
     reviews(last:30) { nodes { author { login } body submittedAt } }
-    reviewThreads(last:100) { nodes { comments(last:10) { nodes { author { login } body createdAt } } } }
+    reviewThreads(last:100) { nodes { comments(last:10) { nodes { author { login __typename } body createdAt replyTo { id } pullRequestReview { state commit { oid } } originalCommit { oid } } } } }
   } }
 }`;
 

@@ -11,6 +11,7 @@ $cursorPaths = @(
     '.cursor/workflow-bootstrapped',
     '.cursor/PR_REVIEW_PROMPT.md',
     '.cursor/cli.json',
+    '.cursor/config/bugbot.yaml',
     '.github/workflows/cursor-auto-pr-review.yml',
     'scripts/qwen-pr-review.mjs'
 )

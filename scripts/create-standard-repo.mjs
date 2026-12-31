@@ -129,6 +129,7 @@ read-only Actions permissions, and advisory-reviewer variables.`);
 
   mkdirSync(join(target, '.github', 'workflows'), { recursive: true });
   mkdirSync(join(target, '.cursor', 'rules'), { recursive: true });
+  mkdirSync(join(target, '.cursor', 'config'), { recursive: true });
   mkdirSync(join(target, 'scripts', 'lib'), { recursive: true });
 
   const agentTemplate = readFileSync(join(root, 'templates', 'AGENTS.md'), 'utf8')
@@ -147,6 +148,10 @@ read-only Actions permissions, and advisory-reviewer variables.`);
   copyFileSync(
     join(root, 'templates', '00-use-global-workflow.mdc'),
     join(target, '.cursor', 'rules', '00-use-global-workflow.mdc'),
+  );
+  copyFileSync(
+    join(root, 'templates', '.cursor', 'config', 'bugbot.yaml'),
+    join(target, '.cursor', 'config', 'bugbot.yaml'),
   );
   const workflowPolicy = readFileSync(join(root, 'templates', 'WORKFLOW.md'), 'utf8')
     .replaceAll('{PROJECT_NAME}', args.name)

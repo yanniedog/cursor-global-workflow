@@ -110,7 +110,16 @@ assert.deepEqual(
   [],
 );
 assert.deepEqual(blockingMissingRequiredKeys(['qwen'], []), []);
-assert.deepEqual(blockingMissingRequiredKeys(['cursor'], []), []);
+assert.deepEqual(blockingMissingRequiredKeys(['cursor'], []), ['cursor']);
+assert.deepEqual(blockingMissingRequiredKeys(['sourcery'], []), ['sourcery']);
+assert.deepEqual(blockingMissingRequiredKeys(['copilot'], []), ['copilot']);
+// Native Cursor verification is network-dependent and deliberately opt-in.
+// Run node scripts/verify-cursor-native-review-evidence.mjs independently,
+// or pass --cursor-native-evidence to explicitly include the real GitHub replay.
+if (process.argv.includes('--cursor-native-evidence')) {
+  const { verifyCursorNativeEvidence } = await import('./verify-cursor-native-review-evidence.mjs');
+  await verifyCursorNativeEvidence();
+}
 assert.deepEqual(
   blockingMissingRequiredKeys(
     ['qwen'],
@@ -159,7 +168,8 @@ assert.deepEqual(parseRequiredKeys('none'), []);
 assert.deepEqual(parseRequiredKeys('codex,coderabbit'), ['codex', 'coderabbit']);
 assert.deepEqual(parseRequiredKeys('codex,qwen,sourcery'), ['codex', 'sourcery']);
 assert.deepEqual(parseRequiredKeys('qwen'), []);
-assert.deepEqual(resolveRequiredKeys(['codex', 'qwen', 'cursor'], 'sourcery'), ['codex']);
+assert.deepEqual(resolveRequiredKeys(['codex', 'qwen', 'cursor'], 'sourcery'), ['codex', 'cursor']);
+assert.deepEqual(parseRequiredKeys('codex,sourcery,copilot,cursor,qwen'), ['codex', 'sourcery', 'copilot', 'cursor']);
 assert.deepEqual(resolveRequiredKeys([], 'codex,qwen'), []);
 assert.equal(formatRequiredKeys([]), 'none (reviewers advisory)');
 assert.deepEqual(BOT_GATE_CHECK_NAMES, ['bot-feedback-gate']);
@@ -279,6 +289,7 @@ assert.equal(
 const bootstrap = read('scripts/lib/repo-bootstrap.mjs');
 assert.match(bootstrap, /pr-bot-feedback-check\.yml/);
 assert.doesNotMatch(bootstrap, /cursor-auto-pr-review\.yml/);
+assert.match(bootstrap, /bugbot\.yaml/);
 assert.doesNotMatch(bootstrap, /gemini-review\.yml/);
 assert.doesNotMatch(bootstrap, /qwen-pr-review\.mjs/);
 

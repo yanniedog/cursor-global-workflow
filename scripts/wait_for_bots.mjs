@@ -13,7 +13,7 @@ import { startHeadWaitClock, elapsedHeadWait, setExplicitWaitClock } from './lib
 import { isBotNoise } from './lib/bot-noise.mjs';
 import { readReviewActivity } from './lib/pr-review-activity.mjs';
 import { reviewActivityEvents } from './lib/bot-wait-presence.mjs';
-import { fetchReviewHistory } from './lib/pr-review-history.mjs';
+import { fetchReviewHistory, fetchCursorBugbotChecks } from './lib/pr-review-history.mjs';
 import { execSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,6 +23,7 @@ import {
   formatRequiredKeys,
   blockingMissingRequiredKeys,
   eventSatisfiesRequiredKey,
+  isCursorRequiredKey,
   isReviewerNonsenseFailure,
   missingRequiredKeysFromEvents,
   parseRequiredKeys,
@@ -157,13 +158,16 @@ function isKnownBotLogin(login, knownSet) {
   return knownSet.has(login.toLowerCase());
 }
 
-function fetchBotActivity(owner, name, prNumber) {
+function fetchBotActivity(owner, name, prNumber, requiredKeys) {
   let pr;
   try { pr = readReviewActivity(owner, name, prNumber); }
   catch (error) { return { error: error.message, events: [] }; }
 
 
-  try { pr.reviews = { nodes: fetchReviewHistory(owner, name, prNumber) }; }
+  try {
+    pr.reviews = { nodes: fetchReviewHistory(owner, name, prNumber) };
+    if (requiredKeys.some(isCursorRequiredKey)) pr.cursorChecks = fetchCursorBugbotChecks(owner, name, pr.headRefOid);
+  }
   catch (error) { return { error: error.message, events: [] }; }
   const events = reviewActivityEvents(pr);
   events.sort((a, b) => new Date(a.at) - new Date(b.at));
@@ -234,7 +238,7 @@ function evaluate({ prNumber, anchorIso, expectedHeadSha, state, repo: repoIn, r
   const elapsedMs = elapsedHeadWait(state, anchor);
   const maxMs = MAX_WAIT_MIN * 60 * 1000;
 
-  const activity = fetchBotActivity(repo.owner, repo.name, prNumber);
+  const activity = fetchBotActivity(repo.owner, repo.name, prNumber, requiredKeys);
   if (activity.error) return { status: 'error', message: activity.error };
 
   const anchorMs = anchor.getTime();
@@ -242,7 +246,9 @@ function evaluate({ prNumber, anchorIso, expectedHeadSha, state, repo: repoIn, r
     (e) => isKnownBotLogin(e.login, knownBots) && new Date(e.at).getTime() >= anchorMs,
   );
   const botEventsSinceAnchor = knownEvents.filter(
-    (e) => !isBotNoise(e.body) && !isReviewerNonsenseFailure(e.body),
+    (e) => isCursorRequiredKey(e.login)
+      ? eventSatisfiesRequiredKey(e.login, e.body, 'cursor', { expectedHeadSha, event: e })
+      : !isBotNoise(e.body) && !isReviewerNonsenseFailure(e.body),
   );
   const seenLogins = [...new Set(botEventsSinceAnchor.map((e) => e.login))];
   const unsatisfied = missingRequiredKeysFromEvents(requiredKeys, knownEvents, {
@@ -279,7 +285,7 @@ function evaluate({ prNumber, anchorIso, expectedHeadSha, state, repo: repoIn, r
 
   if (checksReady && minElapsed && allRequiredPosted && quiet) {
     const posted = requiredKeys.filter(
-      (key) => knownEvents.some((event) => eventSatisfiesRequiredKey(event.login, event.body, key, { expectedHeadSha })),
+      (key) => knownEvents.some((event) => eventSatisfiesRequiredKey(event.login, event.body, key, { expectedHeadSha, event })),
     );
     const excused = requiredKeys.filter((key) => !posted.includes(key));
     const message = excused.length
